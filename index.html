@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Line Doubling – Simple Teaching App</title>
+<style>
+  :root { --ui:#0f172a; --soft:#e2e8f0; --muted:#64748b; --blue:#2563eb; --red:#ef4444; }
+  body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; background:#f8fafc; color:var(--ui); }
+  .wrap{ max-width:1100px; margin:16px auto; padding:0 12px; display:grid; grid-template-columns:360px 1fr; gap:12px; }
+  .panel,.stage{ background:#fff; border:1px solid var(--soft); border-radius:12px; }
+  .panel{ padding:14px; }
+  .row{ display:grid; grid-template-columns:160px 1fr; gap:8px; align-items:center; margin:8px 0; font-size:14px; }
+  input[type="number"]{ width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:8px; }
+  button{ cursor:pointer; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; }
+  button:hover{ background:#f8fafc; }
+  .muted{ color:var(--muted); font-size:12px; }
+  .stage{ position:relative; padding:8px; }
+  #canvas{ width:100%; height:640px; display:block; background:#ffffff; border-radius:8px; }
+  .hint{ position:absolute; top:12px; right:12px; font-size:12px; color:#64748b; background:#f1f5f9; border-radius:999px; padding:4px 8px; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <!-- Controls -->
+  <div class="panel">
+    <h3 style="margin:0 0 8px 0;">Line Doubling (simple)</h3>
+
+    <div class="row">
+      <label>Points on base line</label>
+      <input id="points" type="number" min="2" step="1" value="10" />
+    </div>
+
+    <div class="row">
+      <label>Starting length (L0)</label>
+      <input id="L0" type="number" min="0.0001" step="0.1" value="1" />
+    </div>
+
+    <div class="row">
+      <label>Maximum length (Lmax)</label>
+      <input id="Lmax" type="number" min="0.0001" step="0.1" value="10" />
+    </div>
+
+    <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+      <button id="execBtn" disabled>Execute</button>
+      <button id="resetBtn">Reset</button>
+      <button id="testBtn" title="L0=1, Lmax=10, Points=10">Use test</button>
+      <button id="demo1Btn" title="Bottom-left baseline, vertical lines, L0=0.1">Demo 1 (BL • vertical • L0=0.1)</button>
+      <button id="demo2Btn" title="Bottom-right baseline, horizontal lines, L0=1">Demo 2 (BR • horizontal • L0=1)</button>
+    </div>
+
+    <p class="muted" style="margin-top:10px;">
+      1) Click canvas to set <b>Point 1</b>, then click again for <b>Point 2</b> (snapped).<br>
+      2) We divide the base into <b>N</b> equal points (including endpoints).<br>
+      3) <b>Execute</b> animates one <em>perpendicular</em> line at each point with lengths L0, 2×L0, 4×L0…; the first that exceeds Lmax is <b style="color:var(--red)">thick & red</b>.
+    </p>
+  </div>
+
+  <!-- Canvas -->
+  <div class="stage">
+    <div class="hint">Click: Point 1 → Point 2 (snapped)</div>
+    <canvas id="canvas" width="1000" height="640"></canvas>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cnv = document.getElementById('canvas');
+  const ctx = cnv.getContext('2d');
+  const pointsEl = document.getElementById('points');
+  const L0El = document.getElementById('L0');
+  const LmaxEl = document.getElementById('Lmax');
+  const execBtn = document.getElementById('execBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const testBtn = document.getElementById('testBtn');
+  const demo1Btn = document.getElementById('demo1Btn');
+  const demo2Btn = document.getElementById('demo2Btn');
+
+  const state = { p0:null, p1:null, anim:null, anchors:[] };
+
+  function setupDPR(){ const dpr=window.devicePixelRatio||1; const cssW=cnv.clientWidth, cssH=cnv.clientHeight; cnv.width=Math.floor(cssW*dpr); cnv.height=Math.floor(cssH*dpr); ctx.setTransform(dpr,0,0,dpr,0,0); }
+  function len(a,b){ const dx=b.x-a.x, dy=b.y-a.y; return Math.hypot(dx,dy); }
+  function lerp(a,b,t){ return { x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t }; }
+
+  function clear(){ ctx.clearRect(0,0,cnv.width,cnv.height); ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,cnv.width,cnv.height); }
+
+  function drawBase(){
+    setupDPR(); clear();
+    if (!state.p0 || !state.p1){
+      ctx.fillStyle='#64748b'; ctx.font='14px system-ui,-apple-system,Segoe UI,Roboto,Arial';
+      ctx.fillText('Click to set Point 1, then Point 2 (snapped to X or Y).', 16, 28);
+      execBtn.disabled = true; return;
+    }
+    const p0=state.p0, p1=state.p1;
+    ctx.strokeStyle='#0f172a'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(p0.x,p0.y); ctx.lineTo(p1.x,p1.y); ctx.stroke();
+    ctx.fillStyle='#0f172a'; ctx.beginPath(); ctx.arc(p0.x,p0.y,5,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(p1.x,p1.y,5,0,Math.PI*2); ctx.fill();
+    label(p0,'1'); label(p1,'2');
+    // anchors
+    ctx.fillStyle='#2563eb';
+    state.anchors.forEach(q => { ctx.beginPath(); ctx.arc(q.x,q.y,3,0,Math.PI*2); ctx.fill(); });
+    execBtn.disabled = false;
+  }
+
+  function label(p,txt){ ctx.fillStyle='#e5e7eb'; const pad=6; ctx.font='12px system-ui'; const w=ctx.measureText(txt).width; ctx.fillRect(p.x+8,p.y-16,w+2*pad,18); ctx.fillStyle='#111827'; ctx.fillText(txt,p.x+8+pad,p.y-2); }
+  function snapP1(p0, raw){ const dx=Math.abs(raw.x-p0.x), dy=Math.abs(raw.y-p0.y); return (dx>=dy)?{x:raw.x,y:p0.y}:{x:p0.x,y:raw.y}; }
+
+  function buildAnchors(){ state.anchors=[]; if(!state.p0||!state.p1) return; const N=Math.max(2,parseInt(pointsEl.value||'10',10)); for(let k=0;k<N;k++){ const t=k/(N-1); state.anchors.push( lerp(state.p0,state.p1,t) ); } }
+
+  function startAnimation(){
+    if(!state.p0||!state.p1) return; const N=state.anchors.length; if(N<2) return;
+    const L0 = Math.max(0.0001, parseFloat(L0El.value||'1')); const Lmax = Math.max(0.0001, parseFloat(LmaxEl.value||'10'));
+    const baseLenPx = len(state.p0,state.p1); const unitPx = baseLenPx/(N-1);
+    const lengths=[]; let Li=L0; for(let i=0;i<200;i++){ lengths.push(Li); if(Li>Lmax) break; Li*=2; }
+    const horizontal = (state.p0.y===state.p1.y);
+    const pxMax = Math.max(...lengths)*unitPx; let sign=1;
+    if(horizontal){ const up=state.p0.y-10, down=cnv.height-state.p0.y-10; sign=(up>=pxMax)?-1:(down>=pxMax?1:(down>up?1:-1)); }
+    else { const right=cnv.width-state.p0.x-10, left=state.p0.x-10; sign=(right>=pxMax)?1:(left>=pxMax?-1:(right>left?1:-1)); }
+    state.anim={ i:0, progress:0, lengths, unitPx, horizontal, sign, count:Math.min(N,lengths.length) };
+    animate();
+  }
+
+  function animate(){ if(!state.anim) return; const {i,progress,lengths,unitPx,horizontal,sign,count}=state.anim; drawBase();
+    const anchorAt = k => state.anchors[Math.min(Math.max(k,0), state.anchors.length-1)];
+    for(let k=0;k<Math.min(i,count);k++){ const Lk=lengths[k]; const exceeds=Lk>parseFloat(LmaxEl.value||'10'); drawPerp(anchorAt(k), Lk*unitPx, 1, horizontal, sign, exceeds); }
+    if(i<count){ const Lcur=lengths[i]; const exceeds=Lcur>parseFloat(LmaxEl.value||'10'); drawPerp(anchorAt(i), Lcur*unitPx, progress, horizontal, sign, exceeds); }
+    const speed=400, dt=16; const nextP=progress+dt/speed; if(nextP>=1){ state.anim.progress=0; state.anim.i=i+1; if(state.anim.i>=count){ state.anim=null; return; } } else { state.anim.progress=nextP; } requestAnimationFrame(animate); }
+
+  function drawPerp(anchor, pxLen, t, horizontal, sign, exceeds){ const L=pxLen*Math.max(0,Math.min(1,t)); const dx=horizontal?0:1*sign; const dy=horizontal?1*sign:0; const b={ x:anchor.x+dx*L, y:anchor.y+dy*L }; ctx.lineWidth=exceeds?5:3; ctx.strokeStyle=exceeds?'#ef4444':'#2563eb'; ctx.beginPath(); ctx.moveTo(anchor.x,anchor.y); ctx.lineTo(b.x,b.y); ctx.stroke(); }
+
+  function firstExceed(L0,Lmax){ let v=L0; for(let i=0;i<200;i++){ if(v>Lmax) return v; v*=2; } return v; }
+
+  function placeDemo(which){ const N=Math.max(2,parseInt(pointsEl.value||'10',10)); const m=30; const LmaxVal=Math.max(0.0001, parseFloat(LmaxEl.value||'10'));
+    if(which==='demo1'){ const L0Val=0.1; L0El.value=L0Val; const exceedUnits=firstExceed(L0Val,LmaxVal); const y=cnv.height-m; const upSpace=y-10; let unitPx=Math.max(4,(upSpace*0.92)/exceedUnits); const x0=m; const needW=unitPx*(N-1); const maxRight=cnv.width-x0-10; if(needW>maxRight) unitPx=Math.max(4,(maxRight*0.95)/(N-1)); state.p0={x:x0,y}; state.p1={x:x0+unitPx*(N-1), y}; buildAnchors(); drawBase(); }
+    if(which==='demo2'){ const L0Val=1; L0El.value=L0Val; const exceedUnits=firstExceed(L0Val,LmaxVal); const x=cnv.width-m; const leftSpace=x-10; let unitPx=Math.max(4,(leftSpace*0.92)/exceedUnits); const y0=cnv.height-m; const needH=unitPx*(N-1); const maxUp=y0-10; if(needH>maxUp) unitPx=Math.max(4,(maxUp*0.95)/(N-1)); state.p0={x, y:y0}; state.p1={x, y:y0-unitPx*(N-1)}; buildAnchors(); drawBase(); }
+  }
+
+  // Events
+  cnv.addEventListener('click', e => { const r=cnv.getBoundingClientRect(); const x=e.clientX-r.left, y=e.clientY-r.top; if(!state.p0){ state.p0={x,y}; state.p1=null; state.anim=null; state.anchors=[]; } else if(!state.p1){ state.p1=snapP1(state.p0,{x,y}); buildAnchors(); state.anim=null; } else { state.p0={x,y}; state.p1=null; state.anchors=[]; state.anim=null; } drawBase(); });
+  [pointsEl, L0El, LmaxEl].forEach(el => el.addEventListener('input', () => { if(state.p0 && state.p1) buildAnchors(); state.anim=null; drawBase(); }));
+  execBtn.addEventListener('click', startAnimation);
+  resetBtn.addEventListener('click', () => { state.p0=state.p1=null; state.anim=null; state.anchors=[]; pointsEl.value=10; L0El.value=1; LmaxEl.value=10; drawBase(); });
+  testBtn.addEventListener('click', () => { pointsEl.value=10; L0El.value=1; LmaxEl.value=10; state.anim=null; if(state.p0&&state.p1) buildAnchors(); drawBase(); });
+  demo1Btn.addEventListener('click', () => placeDemo('demo1'));
+  demo2Btn.addEventListener('click', () => placeDemo('demo2'));
+
+  window.addEventListener('resize', drawBase);
+  drawBase();
+})();
+</script>
+
+</body>
+</html>
